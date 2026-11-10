@@ -24,7 +24,7 @@
 <main class="container" id="main"></main>
 <footer class="container footer"><div>© OPTSCH • Heads-Up Cup</div><span>Live gegevens • OPTSCH Ranking-database</span></footer>
 <div id="toast" class="toast hidden" role="status" aria-live="polite"></div>
-<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.106.0"></script>
+<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.108.1"></script>
 <script src="./calendar.js?v=3"></script>
 <script src="./share.js?v=15"></script>
 <script>
@@ -39,7 +39,7 @@ let archivesCache=null,archiveRecord=null,archiveLoading=false,archiveError=null
 let archiveSection='boom',archiveReadonly=false;
 async function fetchPublic(){
  const response=await sb.from('ohc_public_events').select('event_id,state').eq('slug','2026').single();
- if(response.error)throw new Error('Toernooidata ophalen: '+response.error.message);
+ if(response.error)throw new Error(response.status===401 || response.error.code==='42501'?'Toernooidata ophalen: de inlogsessie is verlopen of niet beschikbaar. Log opnieuw in.':'Toernooidata ophalen: '+response.error.message);
  eventId=response.data.event_id;
  publicState=normalizeState(response.data.state);
  if(!isAdmin)data=structuredClone(publicState);
@@ -50,7 +50,12 @@ function normalizeState(v){
 async function fetchPrivate(){
  if(!authUser||!eventId){isAdmin=false;data=structuredClone(publicState);return}
  const response=await sb.from('ohc_events').select('id,state,version').eq('id',eventId).maybeSingle();
- if(response.error||!response.data){
+ if(response.error){
+   throw new Error(response.status===401 || response.error.code==='42501'
+     ? 'Beheergegevens ophalen: de inlogsessie is verlopen of niet beschikbaar.'
+     : 'Beheergegevens ophalen: '+response.error.message);
+ }
+ if(!response.data){
    isAdmin=false;
    data=structuredClone(publicState);
    return;
@@ -59,7 +64,49 @@ async function fetchPrivate(){
  currentVersion=Number(response.data.version);
  data=normalizeState(response.data.state);
 }
+let loginPending=false,initializing=false,syncPending=false;
+
+function subscribeToUpdates(){
+ if(!authUser||window.ohcRealtime)return;
+ window.ohcRealtime=sb.channel('ohc-public-updates')
+  .on('postgres_changes',{event:'UPDATE',schema:'public',table:'ohc_public_events'},
+    payload=>{
+      if(!authUser||payload.new?.event_id!==eventId)return;
+      publicState=normalizeState(payload.new.state);
+      if(!isAdmin){data=structuredClone(publicState);render()}
+    }).subscribe();
+}
+
+function authFailureMessage(error){
+ if(error?.status===429||/rate limit|too many requests/i.test(String(error?.message||error))){
+  return 'Te veel aanvragen om de inlogsessie te vernieuwen. Sluit andere tabbladen met Ranking/OHC en log opnieuw in zodra de tijdelijke blokkade is opgeheven.';
+ }
+ return String(error?.message||error);
+}
+
+async function syncAuthView(){
+ if(!authUser||loginPending||initializing||syncPending)return;
+ syncPending=true;
+ loading=true;
+ loadError=null;
+ render();
+ try{
+  await fetchPublic();
+  await fetchPrivate();
+  subscribeToUpdates();
+  loadError=null;
+ }catch(error){
+  loadError=authFailureMessage(error);
+ }finally{
+  syncPending=false;
+  loading=false;
+  render();
+ }
+}
+
 async function initialize(){
+ if(initializing)return;
+ initializing=true;
  loading=true;loadError=null;render();
  try{
    if(!window.supabase?.createClient)throw new Error('De Supabase-client is niet geladen. Controleer de internetverbinding.');
@@ -70,52 +117,74 @@ async function initialize(){
    if(authUser){await fetchPublic();await fetchPrivate();}
    if(!window.ohcAuthListener){
      const {data:listener}=sb.auth.onAuthStateChange((event,session)=>{
+       const previousUserId=authUser?.id||null;
        authUser=session?.user||null;
-       if(event==='SIGNED_OUT'){isAdmin=false;eventId=null;publicState=null;archivesCache=null;archiveRecord=null;data=structuredClone(DEFAULT);if(window.ohcRealtime){sb.removeChannel(window.ohcRealtime);window.ohcRealtime=null}tab='overzicht';render()}
-       else if(event==='SIGNED_IN'||event==='TOKEN_REFRESHED')setTimeout(async()=>{try{await fetchPublic();await fetchPrivate();loadError=null;render()}catch(e){loadError=String(e?.message||e);render()}},0);
+       if(event==='SIGNED_OUT'){
+         isAdmin=false;eventId=null;publicState=null;archivesCache=null;archiveRecord=null;
+         data=structuredClone(DEFAULT);
+         if(window.ohcRealtime){sb.removeChannel(window.ohcRealtime);window.ohcRealtime=null}
+         tab='overzicht';loadError=null;loading=false;render();
+       }else if(authUser&&!loginPending&&!initializing&&(
+         (event==='SIGNED_IN'&&(previousUserId!==authUser.id||!publicState))||
+         (event==='TOKEN_REFRESHED'&&loadError)
+       )){
+         // Tokenverversing is geen aanleiding om alle toernooidata
+         // opnieuw op te halen. Doe dat alleen bij herstel of een nieuw account.
+         setTimeout(()=>{void syncAuthView()},0);
+       }
      });
      window.ohcAuthListener=listener;
    }
-   if(authUser&&!window.ohcRealtime){
-     window.ohcRealtime=sb.channel('ohc-public-updates')
-       .on('postgres_changes',{event:'UPDATE',schema:'public',table:'ohc_public_events'},
-         async payload=>{
-           if(!authUser||payload.new?.event_id!==eventId)return;
-           publicState=normalizeState(payload.new.state);
-           if(!isAdmin){data=structuredClone(publicState);render()}
-         }).subscribe();
-   }
- }catch(e){loadError=String(e?.message||e)}
- loading=false;render();
+   subscribeToUpdates();
+ }catch(error){
+   loadError=authFailureMessage(error);
+ }finally{
+   initializing=false;
+   loading=false;
+   render();
+ }
 }
+
 async function login(){
+ if(loginPending)return;
  const email=$('loginEmail')?.value?.trim(),password=$('loginPassword')?.value;
  if(!email||!password){notify('Vul je e-mailadres en wachtwoord in.');return}
- const r=await sb.auth.signInWithPassword({email,password});
- if(r.error){notify('Inloggen mislukt: '+r.error.message);return}
- authUser=r.data.user;
+ loginPending=true;
  try{
-  loading=true;render();
-  await fetchPublic();
-  await fetchPrivate();
-  loadError=null;
-  tab='overzicht';location.hash='overzicht';
-  if(!window.ohcRealtime){
-   window.ohcRealtime=sb.channel('ohc-public-updates')
-    .on('postgres_changes',{event:'UPDATE',schema:'public',table:'ohc_public_events'},async payload=>{
-     if(!authUser||payload.new?.event_id!==eventId)return;
-     publicState=normalizeState(payload.new.state);
-     if(!isAdmin){data=structuredClone(publicState);render();}
-    }).subscribe();
+  const r=await sb.auth.signInWithPassword({email,password});
+  if(r.error){notify('Inloggen mislukt: '+authFailureMessage(r.error));return}
+  authUser=r.data.user;
+  loading=true;loadError=null;render();
+  try{
+   await fetchPublic();
+   await fetchPrivate();
+   tab='overzicht';location.hash='overzicht';
+   subscribeToUpdates();
+  }catch(error){
+   loadError=authFailureMessage(error);
+  }finally{
+   loading=false;render();
   }
- }catch(e){loadError=String(e?.message||e)}
- finally{loading=false;render();}
- if(!loadError)notify('Je bent ingelogd.');
+  if(!loadError)notify('Je bent ingelogd.');
+ }catch(error){
+  notify('Inloggen mislukt: '+authFailureMessage(error));
+ }finally{
+  loginPending=false;
+ }
 }
+
 async function logout(){
  const r=await sb.auth.signOut();
- if(r.error){notify('Uitloggen mislukt: '+r.error.message);return}
- authUser=null;isAdmin=false;eventId=null;publicState=null;archivesCache=null;archiveRecord=null;data=structuredClone(DEFAULT);if(window.ohcRealtime){sb.removeChannel(window.ohcRealtime);window.ohcRealtime=null;}tab='overzicht';location.hash='overzicht';render();
+ if(r.error){
+   // Ook bij een verlopen of geblokkeerde refresh token moet de lokale
+   // sessie kunnen worden gewist om opnieuw te kunnen inloggen.
+   const local=await sb.auth.signOut({scope:'local'});
+   if(local.error){notify('Uitloggen mislukt: '+local.error.message);return}
+ }
+ authUser=null;isAdmin=false;eventId=null;publicState=null;archivesCache=null;archiveRecord=null;
+ data=structuredClone(DEFAULT);
+ if(window.ohcRealtime){sb.removeChannel(window.ohcRealtime);window.ohcRealtime=null}
+ tab='overzicht';location.hash='overzicht';loadError=null;loading=false;render();
 }
 
 const SHORT_DAYS=['Zo','Ma','Di','Wo','Do','Vr','Za'];
@@ -1691,7 +1760,7 @@ function render(){
  if(!isAdmin&&tab.startsWith('beheer'))tab='overzicht';
  nav();
  if(loading){$('main').innerHTML='<section class="panel"><h2>OHC laden…</h2><p class="muted">Gegevens ophalen uit de Ranking-database.</p></section>';return}
- if(loadError){$('main').innerHTML='<section class="panel"><h2>Verbinding mislukt</h2><p class="muted">'+esc(loadError)+'</p><button class="btn" onclick="initialize()">Opnieuw proberen</button></section>';return}
+ if(loadError){$('main').innerHTML='<section class="panel"><h2>Verbinding mislukt</h2><p class="muted">'+esc(loadError)+'</p><div class="btnbar"><button class="btn" onclick="initialize()">Opnieuw proberen</button>'+(authUser?'<button class="btn alt" onclick="logout()">Uitloggen en opnieuw inloggen</button>':'')+'</div></section>';return}
  if(!authUser){$('main').innerHTML=loginScreen();return}
  const info=['reglement','periodes','prijzen'].includes(tab);
  const admin=tab==='beheer'||tab.startsWith('beheer-');
