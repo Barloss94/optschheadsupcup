@@ -679,6 +679,8 @@ function hero(){
 
 const BUY_IN_CENTS=1250,FIXED_COSTS_CENTS=5650,MAX_PLAYERS=32;
 const PRIZE_PERCENTAGES=[35,25,15.5,12.5,3,3,3,3];
+const prizeKeys=['firstPercent','secondPercent','thirdPercent','fourthPercent','round3LosersPercent'];
+function editionPercentages(settings){const p=settings?.prizes||{};return [...prizeKeys.slice(0,4).map((k,i)=>Number(p[k]??PRIZE_PERCENTAGES[i])),...Array(4).fill(Number(p.round3LosersPercent??3))];}
 const PRIZE_NAMES=['1e plaats','2e plaats','3e plaats','4e plaats','Gedeelde 5e plaats','Gedeelde 5e plaats','Gedeelde 5e plaats','Gedeelde 5e plaats'];
 const PRIZE_ROUNDING_CENTS=50;
 function euros(cents){return new Intl.NumberFormat('nl-NL',{style:'currency',currency:'EUR'}).format(cents/100)}
@@ -687,7 +689,7 @@ function projectedPrizes(participants,settings={}){
  const buyIn=Number(settings.buyInCents??BUY_IN_CENTS),fixedCosts=Number(settings.fixedCostsCents??FIXED_COSTS_CENTS);
  const totalCents=participants*buyIn;
  const netPrizeCents=totalCents-fixedCosts;
- const raw=PRIZE_PERCENTAGES.map(percent=>netPrizeCents*percent/100);
+ const raw=editionPercentages(settings).map(percent=>netPrizeCents*percent/100);
  // Spreadsheet method:
  // - 1st and 2nd: round DOWN to whole euros.
  // - 4th: round to the NEAREST half euro.
@@ -710,7 +712,7 @@ function prizePanel(){
  const current=data.players.length,exact=current>=17&&current<=MAX_PLAYERS;
  const example=projectedPrizes(exact?current:32,data.settings);
  const rows=PRIZE_NAMES.map((label,i)=>'<tr><td>'+esc(label)+(i>=4?' ('+(i-3)+'/4)':'')+'</td><td>'+
-  String(PRIZE_PERCENTAGES[i]).replace('.',',')+'%</td><td><strong>'+euros(example.payouts[i])+'</strong></td></tr>');
+  String(editionPercentages(data.settings)[i]).replace('.',',')+'%</td><td><strong>'+euros(example.payouts[i])+'</strong></td></tr>');
  return '<section class="panel">'+heading('Buy-in en prijzenpot','<span class="pill blue">'+euros(Number(data.settings.buyInCents??BUY_IN_CENTS))+' per deelnemer</span>')+
  '<p class="smalltext muted">Eenmalige buy-in voor de volledige OHC-competitie. Maximaal 32 spelers. Eerst wordt '+euros(example.fixedCostsCents)+' aan vaste organisatiekosten van de totale inleg afgetrokken; daarna wordt de netto prijzenpot volledig over acht prijzen verdeeld.</p>'+
  '<div class="formgrid"><div class="infoitem"><div class="tag">BRUTO INLEG</div><strong style="font-size:23px">'+euros(example.totalCents)+'</strong><div class="smalltext muted">'+
@@ -718,7 +720,7 @@ function prizePanel(){
  '<div class="infoitem"><div class="tag">NETTO PRIJZENPOT</div><strong style="font-size:23px">'+euros(example.netPrizeCents)+'</strong><div class="smalltext muted">'+euros(example.totalCents)+' inleg − '+euros(example.fixedCostsCents)+' vaste kosten</div></div></div>'+
  '<div class="tablewrap"><table class="table"><thead><tr><th>Eindpositie</th><th>Percentage</th><th>Prijs</th></tr></thead><tbody>'+
  rows.join('')+'<tr><td><strong>Totaal prijzen</strong></td><td><strong>100%</strong></td><td><strong>'+euros(example.netPrizeCents)+'</strong></td></tr></tbody></table></div>'+
- '<p class="muted smalltext">De richtpercentages zijn 35%, 25%, 15,5%, 12,5% en viermaal 3% van de netto prijzenpot. Er geldt geen minimumprijs ter hoogte van de buy-in voor de vier verliezers van ronde 3. Volgens de spreadsheet worden plaats 1 en 2 naar beneden afgerond op hele euro’s, plaats 4 op de dichtstbijzijnde €0,50 en alle vier gedeelde vijfde plaatsen gelijk naar beneden op hele euro’s. Het resterende bedrag gaat volledig naar de derde plaats. Alle prijzen blijven veelvouden van €0,50.</p>'+
+ '<p class="muted smalltext">De richtpercentages staan in de tabel en zijn per editie vastgesteld. Er geldt geen minimumprijs ter hoogte van de buy-in voor de vier verliezers van ronde 3. Volgens de spreadsheet worden plaats 1 en 2 naar beneden afgerond op hele euro’s, plaats 4 op de dichtstbijzijnde €0,50 en alle vier gedeelde vijfde plaatsen gelijk naar beneden op hele euro’s. Het resterende bedrag gaat volledig naar de derde plaats. Alle prijzen blijven veelvouden van €0,50.</p>'+
  (!exact?'<div class="notice orange">Deze acht prijzen zijn bedoeld voor vijf rondes (17 t/m 32 spelers). Bij minder dan 17 deelnemers moet de organisatie nog een aangepaste verdeling bepalen; de bedragen hierboven zijn een voorbeeld bij 32 spelers.</div>':'')+
  '<div class="notice">De twee verliezers van de halve finales spelen een bronsfinale in dezelfde speelperiode als de finale. De winnaar krijgt de derde prijs, de verliezer de vierde prijs.</div>'+
  '</section>';
@@ -1532,7 +1534,8 @@ function generalSettingsPanel(){
  '<p class="hint">Zolang er geen deadline is ingesteld, is de inschrijving niet geopend, ook niet bij de status “Inschrijving open”.</p></div>'+
  '<div class="field"><label>Toernooivorm</label><input value="Directe knock-out (maximaal 32 spelers)" disabled></div></div>'+
  '<h3>Financiële editie-instellingen</h3><div class="formgrid"><div class="field"><label for="ohcBuyIn">Buy-in (€)</label><input id="ohcBuyIn" type="number" min="0.5" max="1000" step="0.5" value="'+(Number(data.settings.buyInCents??BUY_IN_CENTS)/100)+'" '+(data.players.length||data.draw.length?'disabled':'')+'></div><div class="field"><label for="ohcCosts">Vaste organisatiekosten (€)</label><input id="ohcCosts" type="number" min="0" max="16999.5" step="0.5" value="'+(Number(data.settings.fixedCostsCents??FIXED_COSTS_CENTS)/100)+'" '+(data.players.length||data.draw.length?'disabled':'')+'></div></div>'+
- '<p class="hint">Financiële instellingen kunnen alleen worden aangepast voordat deelnemers worden geregistreerd. De huidige prijzenformule en maximaal 32 deelnemers blijven behouden.</p>'+
+ '<p class="hint">Financiële instellingen kunnen alleen worden aangepast voordat deelnemers worden geregistreerd. De bestaande afrondingsmethode en maximaal 32 deelnemers blijven behouden.</p>'+
+ '<h3>Prijspercentages</h3><div class="formgrid">'+prizeKeys.map((k,i)=>'<div class="field"><label>'+esc(i===4?'Elke gedeelde 5e plaats (%)':(i+1)+'e plaats (%)')+'</label><input id="ohc-prize-'+i+'" type="number" min="0" max="100" step="0.01" value="'+editionPercentages(data.settings)[i]+'" '+(data.players.length||data.draw.length?'disabled':'')+'></div>').join('')+'</div><p class="hint">De vijfde plaats telt vier keer mee. De derde plaats ontvangt het afrondingsverschil.</p>'+
  '<div class="btnbar">'+button('Toernooi- en inschrijfgegevens opslaan','saveGeneralSettings()','')+'</div>'+
  '</section>';
 }
@@ -1551,6 +1554,9 @@ async function saveGeneralSettings(){
  if(!data.players.length&&!data.draw.length){
   const b=$('ohcBuyIn'),f=$('ohcCosts'),buy=Math.round(Number(b?.value)*100),cost=Math.round(Number(f?.value)*100);
   if(!b?.value||f?.value===''||!b.checkValidity()||!f.checkValidity()||buy<50||buy>100000||buy%50!==0||cost<0||cost%50!==0||cost>=17*buy){notify('Controleer de financiële instellingen: bedragen in stappen van €0,50 en een positieve prijzenpot bij 17 deelnemers.');return;}
+  const inputs=prizeKeys.map((_,i)=>$('ohc-prize-'+i));const perc=inputs.map(el=>Number(el?.value));
+  if(inputs.some(el=>!el?.value||!el.checkValidity())||Math.abs(perc.slice(0,4).reduce((a,b)=>a+b,0)+4*perc[4]-100)>0.000001){notify('De prijspercentages moeten samen 100% zijn, inclusief vier gedeelde vijfde plaatsen.');return;}
+  data.settings.prizes={...data.settings.prizes,...Object.fromEntries(prizeKeys.map((k,i)=>[k,perc[i]]))};
   data.settings.buyInCents=buy;data.settings.fixedCostsCents=cost;
  }
  data.settings.title=title;
