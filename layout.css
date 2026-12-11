@@ -442,12 +442,3 @@
  .bracket-guide{font-size:11px}
  .bracket.mirrored-bracket{gap:24px}
 }
-
-/* Navigation remains in the OHC palette; all destinations visible on mobile. */
-@media(max-width:760px){
- .top .nav{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:7px;overflow:visible;flex-wrap:wrap;width:100%}
- .top .nav button{white-space:normal;min-width:0;min-height:42px;text-align:left;padding:9px 11px}
- .top .nav .nav-signout{grid-column:1/-1}
- .page-subnav{flex-wrap:wrap;overflow:visible}
- .page-subnav button,.page-subnav a{white-space:normal;min-height:42px}
-}
